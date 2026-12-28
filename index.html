@@ -1,0 +1,557 @@
+
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#10141d">
+<title>DART AI 3.0</title>
+
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#10141d;color:#f5f6fa;font-family:Arial,sans-serif}
+header{padding:18px;background:#191f2c;display:flex;justify-content:space-between;align-items:center;gap:10px}
+h1{margin:0;font-size:24px}
+h1 span{color:#22d3a6}
+header p{margin:5px 0 0;color:#9da8ba}
+.status{color:#22d3a6;font-size:12px}
+main{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(270px,.8fr);gap:18px;padding:18px}
+.panel{background:#191f2c;padding:16px;border-radius:14px;border:1px solid #30394b}
+h2{margin-top:0}
+#cameraBox{position:relative;width:100%;aspect-ratio:4/3;background:#080b10;overflow:hidden;border-radius:10px;margin:15px 0}
+#video,#overlay{position:absolute;width:100%;height:100%;inset:0}
+#video{object-fit:contain;transform-origin:center}
+#overlay{z-index:2;pointer-events:auto}
+#placeholder{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#8995a8;pointer-events:none}
+#placeholder div{font-size:45px}
+.controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
+button{background:#16b990;color:#06140f;border:0;border-radius:8px;padding:12px 14px;font-weight:bold;cursor:pointer}
+.secondary{background:#303b4e;color:white}
+.danger{background:#a83e4d;color:white}
+#zoomValue{color:#22d3a6}
+.hint,#instruction{color:#aab5c5;font-size:13px;line-height:1.5}
+.score{text-align:center;background:#10141d;padding:18px;border-radius:12px;margin:15px 0}
+.score strong{display:block;font-size:65px;color:#22d3a6}
+.score small{color:#9da8ba}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stats div,.dart{background:#252e3d;padding:12px;border-radius:8px}
+.stats strong{display:block;font-size:23px;margin-top:6px}
+.stats small{color:#aab5c5}
+.dart{display:flex;justify-content:space-between;margin:8px 0}
+.dart strong{color:#22d3a6}
+.round{background:#102c29;padding:13px;border-radius:8px;margin:15px 0;color:#53e7bc;font-size:13px}
+.full{width:100%;margin-top:10px}
+#history{line-height:2;color:#b7c1d0}
+footer{text-align:center;padding:20px;color:#657187;font-size:12px}
+@media(max-width:800px){
+main{grid-template-columns:1fr;padding:12px}
+header{padding:14px}
+#cameraBox{aspect-ratio:3/4}
+}
+</style>
+</head>
+
+<body>
+
+<header>
+<div>
+<h1>🎯 DART AI <span>3.0</span></h1>
+<p>Smart Dart Scoring System</p>
+</div>
+<div class="status" id="status">Kamera offline</div>
+</header>
+
+<main>
+
+<section class="panel">
+<h2>Live Dartboard</h2>
+
+<div id="cameraBox">
+<video id="video" autoplay playsinline muted></video>
+<canvas id="overlay"></canvas>
+<div id="placeholder">
+<div>📷</div>
+<p>Starte deine Handykamera</p>
+</div>
+</div>
+
+<div class="controls">
+<button id="start">Kamera starten</button>
+<button id="stop" class="secondary">Stoppen</button>
+<button id="zoomOut" class="secondary">−</button>
+<span id="zoomValue">1.0×</span>
+<button id="zoomIn" class="secondary">+</button>
+</div>
+
+<div class="controls">
+<button id="calibrate" class="secondary">Board kalibrieren</button>
+<button id="resetCal" class="secondary">Kalibrierung löschen</button>
+</div>
+
+<p id="instruction">Starte die Kamera und kalibriere das Dartboard.</p>
+</section>
+
+<section class="panel">
+<h2>Spielstand</h2>
+
+<div class="score">
+<small>RESTPUNKTE</small>
+<strong id="remaining">501</strong>
+<small>SPIELER 1</small>
+</div>
+
+<div class="stats">
+<div><small>Letzte Aufnahme</small><strong id="lastScore">–</strong></div>
+<div><small>Aufnahmen</small><strong id="roundCount">0</strong></div>
+</div>
+
+<h3>Aktuelle Aufnahme</h3>
+<div class="dart">Dart 1 <strong id="dart1">–</strong></div>
+<div class="dart">Dart 2 <strong id="dart2">–</strong></div>
+<div class="dart">Dart 3 <strong id="dart3">–</strong></div>
+
+<div class="round" id="roundStatus">Warte auf die ersten Darts.</div>
+
+<h3>Treffer-Eingabe</h3>
+<p class="hint">Aktiviere die Eingabe und tippe im Kamerabild auf die Position der Dartspitze.</p>
+<button id="manual" class="secondary full">Treffer-Eingabe aktivieren</button>
+
+<button id="confirm" class="full" style="display:none">Alle Darts entfernt – Aufnahme werten</button>
+<button id="undo" class="secondary full">Letzte Aufnahme rückgängig</button>
+<button id="newGame" class="danger full">Neues 501-Spiel</button>
+</section>
+
+<section class="panel" style="grid-column:1/-1">
+<h2>Spielverlauf</h2>
+<div id="history">Noch keine Aufnahmen.</div>
+</section>
+
+</main>
+
+<footer>DART AI 3.0 · Smart Dart Scoring</footer>
+
+<script>
+const $=id=>document.getElementById(id);
+const video=$("video");
+const canvas=$("overlay");
+const ctx=canvas.getContext("2d",{willReadFrequently:true});
+
+let stream=null;
+let zoom=1;
+let calibration=null;
+let calibrationStep=0;
+let manualMode=false;
+let state="READY";
+let darts=[];
+let remaining=501;
+let roundCount=0;
+let history=[];
+let baseline=null;
+let clearStarted=0;
+let roundId=0;
+let lastCommittedId=-1;
+let loopRunning=false;
+
+const sectors=[20,1,18,4,13,6,10,15,2,17,3,19,7,16,8,11,14,9,12,5];
+
+function status(message){
+$("status").textContent=message;
+$("roundStatus").textContent=message;
+}
+
+function instruction(message){
+$("instruction").textContent=message;
+}
+
+function setState(s,message){
+state=s;
+status(message);
+$("confirm").style.display=s==="REMOVAL"?"block":"none";
+}
+
+async function startCamera(){
+try{
+if(!navigator.mediaDevices?.getUserMedia){
+throw new Error("Kamera benötigt HTTPS und einen unterstützten Browser.");
+}
+
+stream=await navigator.mediaDevices.getUserMedia({
+audio:false,
+video:{
+facingMode:{ideal:"environment"},
+width:{ideal:1920},
+height:{ideal:1080}
+}
+});
+
+video.srcObject=stream;
+await video.play();
+
+$("placeholder").style.display="none";
+resizeCanvas();
+setState("READY","Kamera aktiv");
+instruction("Kalibriere jetzt das Dartboard.");
+
+captureBaseline();
+
+if(!loopRunning){
+loopRunning=true;
+requestAnimationFrame(cameraLoop);
+}
+}catch(e){
+alert("Kamerafehler: "+e.message);
+}
+}
+
+function stopCamera(){
+if(stream)stream.getTracks().forEach(t=>t.stop());
+stream=null;
+video.srcObject=null;
+$("placeholder").style.display="flex";
+setState("READY","Kamera gestoppt");
+loopRunning=false;
+}
+
+function resizeCanvas(){
+const r=canvas.getBoundingClientRect();
+const dpr=window.devicePixelRatio||1;
+canvas.width=r.width*dpr;
+canvas.height=r.height*dpr;
+ctx.setTransform(dpr,0,0,dpr,0,0);
+drawOverlay();
+}
+
+window.addEventListener("resize",resizeCanvas);
+
+function layout(){
+const w=canvas.clientWidth;
+const h=canvas.clientHeight;
+const s=Math.min(w/video.videoWidth,h/video.videoHeight);
+const iw=video.videoWidth*s;
+const ih=video.videoHeight*s;
+return {s,left:(w-iw)/2,top:(h-ih)/2,width:iw,height:ih};
+}
+
+function screenToImage(x,y){
+const l=layout();
+return {x:(x-l.left)/l.width,y:(y-l.top)/l.height};
+}
+
+function imageToScreen(x,y){
+const l=layout();
+return {x:l.left+x*l.width,y:l.top+y*l.height};
+}
+
+function drawOverlay(){
+if(!canvas.width)return;
+ctx.clearRect(0,0,canvas.clientWidth,canvas.clientHeight);
+
+if(calibration){
+const c=imageToScreen(calibration.cx,calibration.cy);
+const radius=calibration.radius*layout().height;
+ctx.strokeStyle="#22d3a6";
+ctx.lineWidth=2;
+ctx.beginPath();
+ctx.arc(c.x,c.y,radius,0,Math.PI*2);
+ctx.stroke();
+ctx.fillStyle="#22d3a6";
+ctx.beginPath();
+ctx.arc(c.x,c.y,5,0,Math.PI*2);
+ctx.fill();
+}
+
+darts.forEach((d,i)=>{
+const p=imageToScreen(d.x,d.y);
+ctx.fillStyle="#ffcc44";
+ctx.strokeStyle="#111";
+ctx.lineWidth=2;
+ctx.beginPath();
+ctx.arc(p.x,p.y,8,0,Math.PI*2);
+ctx.fill();
+ctx.stroke();
+ctx.fillStyle="white";
+ctx.font="bold 12px Arial";
+ctx.fillText(String(i+1),p.x+11,p.y-10);
+});
+}
+
+$("calibrate").onclick=()=>{
+if(!stream)return alert("Erst Kamera starten.");
+calibration=null;
+calibrationStep=1;
+instruction("Tippe auf die MITTE des Dartboards.");
+};
+
+$("resetCal").onclick=()=>{
+calibration=null;
+calibrationStep=0;
+drawOverlay();
+instruction("Kalibrierung gelöscht.");
+};
+
+function calculateScore(x,y){
+if(!calibration)return null;
+
+const dx=(x-calibration.cx)*video.videoWidth;
+const dy=(calibration.cy-y)*video.videoHeight;
+const radius=calibration.radius*video.videoHeight;
+const ratio=Math.sqrt(dx*dx+dy*dy)/radius;
+
+if(ratio>1.04)return {points:0,label:"MISS"};
+if(ratio<=0.037)return {points:50,label:"BULL"};
+if(ratio<=0.093)return {points:25,label:"OUTER BULL"};
+
+const angle=Math.atan2(dx,dy)*180/Math.PI;
+const index=((Math.round(angle/18)%20)+20)%20;
+const number=sectors[index];
+
+if(ratio>=0.93)return {points:number*2,label:"D"+number};
+if(ratio>=0.52&&ratio<=0.57)return {points:number*3,label:"T"+number};
+
+return {points:number,label:"S"+number};
+}
+
+canvas.addEventListener("click",e=>{
+if(!stream)return;
+
+const r=canvas.getBoundingClientRect();
+const point=screenToImage(e.clientX-r.left,e.clientY-r.top);
+
+if(point.x<0||point.x>1||point.y<0||point.y>1)return;
+
+if(calibrationStep===1){
+calibration={cx:point.x,cy:point.y,radius:0};
+calibrationStep=2;
+instruction("Tippe auf den äußeren Boardrand oben bei der 20.");
+return;
+}
+
+if(calibrationStep===2){
+const dx=(point.x-calibration.cx)*video.videoWidth;
+const dy=(point.y-calibration.cy)*video.videoHeight;
+const radius=Math.sqrt(dx*dx+dy*dy);
+if(radius<50)return alert("Punkt liegt zu nah an der Mitte.");
+
+calibration.radius=radius/video.videoHeight;
+calibrationStep=0;
+drawOverlay();
+captureBaseline();
+instruction("Kalibrierung abgeschlossen.");
+return;
+}
+
+if(!manualMode||state==="REMOVAL")return;
+addDart(point.x,point.y);
+});
+
+function addDart(x,y){
+if(darts.length>=3)return;
+if(state!=="READY"&&state!=="THROWING")return;
+
+if(state==="READY"){
+roundId++;
+darts=[];
+setState("THROWING","Aufnahme läuft");
+}
+
+const result=calculateScore(x,y);
+if(!result)return;
+
+darts.push({x,y,points:result.points,label:result.label});
+updateDarts();
+drawOverlay();
+
+if(darts.length===3){
+manualMode=false;
+$("manual").textContent="Treffer-Eingabe aktivieren";
+setState("REMOVAL","Drei Darts erfasst – bitte alle herausziehen.");
+instruction("Punkte werden erst nach dem Entfernen verbucht.");
+clearStarted=0;
+}else{
+instruction("Dart "+darts.length+" erkannt. Noch "+(3-darts.length)+" Darts.");
+}
+}
+
+function updateDarts(){
+for(let i=0;i<3;i++){
+$("dart"+(i+1)).textContent=darts[i]
+?darts[i].label+" ("+darts[i].points+")":"–";
+}
+}
+
+const detector=document.createElement("canvas");
+detector.width=80;
+detector.height=60;
+const dctx=detector.getContext("2d",{willReadFrequently:true});
+
+function getFrame(){
+if(!video.videoWidth)return null;
+dctx.drawImage(video,0,0,80,60);
+return dctx.getImageData(0,0,80,60).data;
+}
+
+function captureBaseline(){
+const frame=getFrame();
+if(frame)baseline=new Uint8ClampedArray(frame);
+}
+
+function compareBaseline(){
+if(!baseline)return 1;
+const current=getFrame();
+if(!current)return 1;
+
+let changed=0,total=0;
+for(let i=0;i<current.length;i+=12){
+const a=(current[i]+current[i+1]+current[i+2])/3;
+const b=(baseline[i]+baseline[i+1]+baseline[i+2])/3;
+if(Math.abs(a-b)>35)changed++;
+total++;
+}
+return changed/total;
+}
+
+function cameraLoop(){
+if(!stream){loopRunning=false;return;}
+
+if(state==="REMOVAL"&&baseline){
+const difference=compareBaseline();
+const now=performance.now();
+
+if(difference<0.008){
+if(!clearStarted)clearStarted=now;
+if(now-clearStarted>1800){
+setState("REMOVAL","Board scheinbar leer – Aufnahme kann gewertet werden.");
+}
+}else{
+clearStarted=0;
+}
+}
+
+drawOverlay();
+requestAnimationFrame(cameraLoop);
+}
+
+function commitRound(){
+if(state!=="REMOVAL"||darts.length!==3)return;
+if(lastCommittedId===roundId)return;
+
+lastCommittedId=roundId;
+
+const score=darts.reduce((sum,d)=>sum+d.points,0);
+const bust=score>remaining||remaining-score===1;
+
+if(bust){
+$("lastScore").textContent="BUST";
+history.unshift({score,bust:true});
+}else{
+remaining-=score;
+$("lastScore").textContent=score;
+history.unshift({score,bust:false});
+}
+
+roundCount++;
+$("remaining").textContent=remaining;
+$("roundCount").textContent=roundCount;
+
+const line=document.createElement("div");
+line.textContent="Aufnahme "+roundCount+": "+(bust?"BUST – ":"-")+score+" Punkte";
+$("history").prepend(line);
+
+darts=[];
+updateDarts();
+drawOverlay();
+clearStarted=0;
+
+captureBaseline();
+setState("READY","Aufnahme abgeschlossen. Warte auf die nächsten Darts.");
+instruction("Das Board ist bereit.");
+if(remaining===0)alert("GAME SHOT! Du hast gewonnen!");
+}
+
+$("confirm").onclick=()=>{
+if(state==="REMOVAL"){
+commitRound();
+}
+};
+
+$("manual").onclick=()=>{
+if(!calibration)return alert("Erst Board kalibrieren.");
+if(state==="REMOVAL")return;
+manualMode=!manualMode;
+$("manual").textContent=manualMode
+?"Treffer-Eingabe deaktivieren"
+:"Treffer-Eingabe aktivieren";
+instruction(manualMode
+?"Tippe auf die Position jeder Dartspitze."
+:"Treffer-Eingabe deaktiviert.");
+};
+
+function updateZoom(){
+video.style.transform="scale("+zoom+")";
+$("zoomValue").textContent=zoom.toFixed(1)+"×";
+}
+
+$("zoomIn").onclick=()=>{
+zoom=Math.min(zoom+0.2,4);
+updateZoom();
+};
+
+$("zoomOut").onclick=()=>{
+zoom=Math.max(zoom-0.2,1);
+updateZoom();
+};
+
+$("start").onclick=startCamera;
+$("stop").onclick=stopCamera;
+
+$("undo").onclick=()=>{
+if(state!=="READY")return alert("Aktuelle Aufnahme zuerst abschließen.");
+
+const old=history.shift();
+if(!old)return;
+
+if(!old.bust)remaining+=old.score;
+roundCount=Math.max(0,roundCount-1);
+
+$("remaining").textContent=remaining;
+$("roundCount").textContent=roundCount;
+$("history").innerHTML="";
+
+history.forEach((item,index)=>{
+const line=document.createElement("div");
+line.textContent="Aufnahme "+(history.length-index)+": "+(item.bust?"BUST – ":"-")+item.score+" Punkte";
+$("history").append(line);
+});
+
+$("lastScore").textContent=history.length?history[0].score:"–";
+captureBaseline();
+status("Letzte Aufnahme rückgängig gemacht.");
+};
+
+$("newGame").onclick=()=>{
+if(!confirm("Neues 501-Spiel starten?"))return;
+
+remaining=501;
+roundCount=0;
+darts=[];
+history=[];
+roundId++;
+lastCommittedId=-1;
+clearStarted=0;
+
+$("remaining").textContent=501;
+$("roundCount").textContent=0;
+$("lastScore").textContent="–";
+$("history").textContent="Noch keine Aufnahmen.";
+
+updateDarts();
+drawOverlay();
+setState("READY","Neues Spiel gestartet");
+captureBaseline();
+};
+
+updateDarts();
+</script>
+
+</body>
+</html>
